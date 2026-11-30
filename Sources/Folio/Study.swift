@@ -273,6 +273,23 @@ struct PracticeView: View {
     }
     private func start(_ list: [Question]) { queue = list.shuffled(); idx = 0; picked = nil; score = 0; weak = [:]; running = true }
 
+    private var questionStats: [(subject: String, correct: Int, total: Int)] {
+        let grouped = Dictionary(grouping: store.data.questions, by: { $0.subject })
+        let values: [(subject: String, correct: Int, total: Int)] = grouped.map { entry in
+            let correct = entry.value.reduce(0) { $0 + $1.right }
+            let total = entry.value.reduce(0) { $0 + $1.right + $1.wrong }
+            return (subject: entry.key, correct: correct, total: total)
+        }
+        return values.filter { $0.total > 0 }.sorted { lhs, rhs in
+            Double(lhs.correct) / Double(lhs.total) < Double(rhs.correct) / Double(rhs.total)
+        }
+    }
+
+    private var weakTopicQuestions: [Question] {
+        let weakSubjects = Set(questionStats.filter { Double($0.correct) / Double($0.total) < 0.6 }.map { $0.subject })
+        return store.data.questions.filter { weakSubjects.contains($0.subject) }
+    }
+
     var body: some View {
         let qs = store.data.questions
         let subjects = Array(Set(qs.map { $0.subject })).sorted()
@@ -286,15 +303,16 @@ struct PracticeView: View {
                         Button("New question") { editing = Question(subject: subject == "All" ? "General" : subject, text: "", options: [], correct: 0) }
                         Button("Import…") { importing = true }
                     }
-                    let stats = Dictionary(grouping: qs, by: { $0.subject }).map { ($0.key, $0.value.reduce(0) { $0 + $1.right }, $0.value.reduce(0) { $0 + $1.right + $1.wrong }) }
-                        .filter { $0.2 > 0 }.sorted { Double($0.1) / Double($0.2) < Double($1.1) / Double($1.2) }
-                    if !stats.isEmpty {
+                    if !questionStats.isEmpty {
                         SectionLabel("Difficult topics")
-                        ForEach(stats, id: \.0) { s in
-                            Text("\(s.0): \(s.1 * 100 / s.2)% correct (\(s.1) of \(s.2))").foregroundStyle(s.1 * 100 / s.2 < 60 ? Color.red : Color.primary)
+                        ForEach(Array(questionStats.enumerated()), id: \.offset) { _, stat in
+                            let percentage = stat.correct * 100 / stat.total
+                            Text("\(stat.subject): \(percentage)% correct (\(stat.correct) of \(stat.total))")
+                                .foregroundStyle(percentage < 60 ? Color.red : Color.primary)
                         }
-                        let weakPool = qs.filter { q in stats.contains { $0.0 == q.subject && $0.1 * 100 / $0.2 < 60 } }
-                        if !weakPool.isEmpty { Button("Practise my weak topics (\(weakPool.count))") { start(weakPool) } }
+                        if !weakTopicQuestions.isEmpty {
+                            Button("Practise my weak topics (\(weakTopicQuestions.count))") { start(weakTopicQuestions) }
+                        }
                     }
                     SectionLabel("Question bank")
                     ForEach(qs) { q in
