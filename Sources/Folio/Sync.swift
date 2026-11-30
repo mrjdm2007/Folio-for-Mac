@@ -319,7 +319,11 @@ final class SyncEngine: ObservableObject {
             return 0
         }
         allowMassDelete = false
-        let names = Set(snap.nodes.filter { changed["node|\($0.id)"] != nil }.flatMap { $0.blocks }.filter { $0.type == "image" || $0.type == "file" }.map { $0.text })
+        let changedNodeKeys = Set(changed.keys.filter { $0.hasPrefix("node|") })
+        let changedNodes = snap.nodes.filter { changedNodeKeys.contains("node|\($0.id)") }
+        let changedBlocks = changedNodes.flatMap { $0.blocks }
+        let attachmentNames = changedBlocks.filter { $0.type == "image" || $0.type == "file" }.map { $0.text }
+        let names = Set(attachmentNames)
         var events: [[String: Any]] = []
         for name in names {
             if !seed && filesSent.contains(name) { continue }
