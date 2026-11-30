@@ -86,7 +86,7 @@ struct CalculatorView: View {
             let v = try evalExpr(src.replacingOccurrences(of: "ans", with: "(\(ans))"))
             if v.isNaN || v.isInfinite { error = "Undefined result (division by zero?)"; return }
             ans = v; error = ""; history.insert((src, fmtNum(v)), at: 0); history = Array(history.prefix(30)); expr = ""
-        } catch { self.error = "Can't read that expression" }
+        } catch { error = "Can't read that expression" }
     }
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {

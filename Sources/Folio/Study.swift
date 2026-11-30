@@ -273,39 +273,10 @@ struct PracticeView: View {
     }
     private func start(_ list: [Question]) { queue = list.shuffled(); idx = 0; picked = nil; score = 0; weak = [:]; running = true }
 
-    private var questions: [Question] { store.data.questions }
-
-    private var subjects: [String] {
-        let names = questions.map { $0.subject }
-        return Array(Set(names)).sorted()
-    }
-
-    private var pool: [Question] {
-        questions.filter { question in subject == "All" || question.subject == subject }
-    }
-
-    private var subjectStats: [(subject: String, right: Int, total: Int)] {
-        let grouped = Dictionary(grouping: questions, by: { $0.subject })
-        var result: [(subject: String, right: Int, total: Int)] = []
-        for (name, items) in grouped {
-            let right = items.reduce(0) { partial, question in partial + question.right }
-            let total = items.reduce(0) { partial, question in partial + question.right + question.wrong }
-            if total > 0 { result.append((subject: name, right: right, total: total)) }
-        }
-        result.sort { lhs, rhs in
-            Double(lhs.right) / Double(lhs.total) < Double(rhs.right) / Double(rhs.total)
-        }
-        return result
-    }
-
-    private var weakQuestions: [Question] {
-        let weakSubjects = Set(subjectStats.filter { stat in
-            stat.right * 100 / stat.total < 60
-        }.map { $0.subject })
-        return questions.filter { weakSubjects.contains($0.subject) }
-    }
-
     var body: some View {
+        let qs = store.data.questions
+        let subjects = Array(Set(qs.map { $0.subject })).sorted()
+        let pool = qs.filter { subject == "All" || $0.subject == subject }
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
                 if !running {
@@ -315,19 +286,18 @@ struct PracticeView: View {
                         Button("New question") { editing = Question(subject: subject == "All" ? "General" : subject, text: "", options: [], correct: 0) }
                         Button("Import…") { importing = true }
                     }
-                    if !subjectStats.isEmpty {
+                    let stats = Dictionary(grouping: qs, by: { $0.subject }).map { ($0.key, $0.value.reduce(0) { $0 + $1.right }, $0.value.reduce(0) { $0 + $1.right + $1.wrong }) }
+                        .filter { $0.2 > 0 }.sorted { Double($0.1) / Double($0.2) < Double($1.1) / Double($1.2) }
+                    if !stats.isEmpty {
                         SectionLabel("Difficult topics")
-                        ForEach(subjectStats, id: \.subject) { stat in
-                            let percentage = stat.right * 100 / stat.total
-                            Text("\(stat.subject): \(percentage)% correct (\(stat.right) of \(stat.total))")
-                                .foregroundStyle(percentage < 60 ? Color.red : Color.primary)
+                        ForEach(stats, id: \.0) { s in
+                            Text("\(s.0): \(s.1 * 100 / s.2)% correct (\(s.1) of \(s.2))").foregroundStyle(s.1 * 100 / s.2 < 60 ? Color.red : Color.primary)
                         }
-                        if !weakQuestions.isEmpty {
-                            Button("Practise my weak topics (\(weakQuestions.count))") { start(weakQuestions) }
-                        }
+                        let weakPool = qs.filter { q in stats.contains { $0.0 == q.subject && $0.1 * 100 / $0.2 < 60 } }
+                        if !weakPool.isEmpty { Button("Practise my weak topics (\(weakPool.count))") { start(weakPool) } }
                     }
                     SectionLabel("Question bank")
-                    ForEach(questions) { q in
+                    ForEach(qs) { q in
                         HStack {
                             Text("\(q.subject): \(q.text.prefix(70))").lineLimit(1); Spacer()
                             Button("Edit") { editing = q }

@@ -7,7 +7,7 @@ enum Dest: Hashable {
     case file(String, String)          // stored attachment name, display name
     case overview, flashcards, practice, exams, focus, plan
     case converter, graph, calculator, electronics, formulas
-    case ai, bookmarks, tags, trash, search, documents
+    case ai, bookmarks, tags, trash, search, documents, sync
 }
 
 func childKind(_ kind: String) -> String? { kind == "course" ? "chapter" : kind == "chapter" ? "topic" : nil }
@@ -68,6 +68,7 @@ struct SidebarView: View {
                 Label("Bookmarks", systemImage: "star").tag(Dest.bookmarks)
                 Label("Tags", systemImage: "number").tag(Dest.tags)
                 Label("Open document", systemImage: "doc.richtext").tag(Dest.documents)
+                Label("Sync", systemImage: "arrow.triangle.2.circlepath").tag(Dest.sync)
                 Label("Trash", systemImage: "trash").tag(Dest.trash)
             }
         }
@@ -125,6 +126,7 @@ struct DetailView: View {
         case .trash: TrashView()
         case .search: SearchView(query: query, sel: $sel)
         case .documents: DocumentsView(sel: $sel)
+        case .sync: SyncView()
         }
     }
 }

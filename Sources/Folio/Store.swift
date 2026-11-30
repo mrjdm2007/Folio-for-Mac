@@ -23,6 +23,7 @@ final class Store: ObservableObject {
         attachDir = base.appendingPathComponent("attachments")
         try? FileManager.default.createDirectory(at: attachDir, withIntermediateDirectories: true)
         load()
+        sync.start()
         NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.flush() }
         }
@@ -38,7 +39,9 @@ final class Store: ObservableObject {
     private func scheduleSave() {
         saveTask?.cancel()
         saveTask = Task { try? await Task.sleep(nanoseconds: 400_000_000); if !Task.isCancelled { writeNow() } }
+        sync.changed()
     }
+    lazy var sync: SyncEngine = SyncEngine(store: self)
     func writeNow() {
         let e = JSONEncoder(); e.outputFormatting = [.prettyPrinted, .withoutEscapingSlashes]
         if let d = try? e.encode(data) { try? d.write(to: fileURL, options: .atomic) }
