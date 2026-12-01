@@ -254,6 +254,27 @@ struct QuestionSheet: View {
     }
 }
 
+private struct PracticeTopicStat: Identifiable {
+    let subject: String
+    let correct: Int
+    let total: Int
+    var id: String { subject }
+}
+
+private func practiceTopicStats(_ questions: [Question]) -> [PracticeTopicStat] {
+    var totals: [String: (correct: Int, total: Int)] = [:]
+    for question in questions {
+        let current = totals[question.subject] ?? (0, 0)
+        totals[question.subject] = (current.correct + question.right, current.total + question.right + question.wrong)
+    }
+    return totals.compactMap { subject, value in
+        guard value.total > 0 else { return nil }
+        return PracticeTopicStat(subject: subject, correct: value.correct, total: value.total)
+    }.sorted {
+        Double($0.correct) / Double($0.total) < Double($1.correct) / Double($1.total)
+    }
+}
+
 struct PracticeView: View {
     @EnvironmentObject var store: Store
     @State private var subject = "All"
@@ -287,14 +308,13 @@ struct PracticeView: View {
                         Button("New question") { editing = Question(subject: subject == "All" ? "General" : subject, text: "", options: [], correct: 0) }
                         Button("Import…") { importing = true }
                     }
-                    let stats = Dictionary(grouping: qs, by: { $0.subject }).map { ($0.key, $0.value.reduce(0) { $0 + $1.right }, $0.value.reduce(0) { $0 + $1.right + $1.wrong }) }
-                        .filter { $0.2 > 0 }.sorted { Double($0.1) / Double($0.2) < Double($1.1) / Double($1.2) }
+                    let stats = practiceTopicStats(qs)
                     if !stats.isEmpty {
                         SectionLabel("Difficult topics")
-                        ForEach(stats, id: \.0) { s in
-                            Text("\(s.0): \(s.1 * 100 / s.2)% correct (\(s.1) of \(s.2))").foregroundStyle(s.1 * 100 / s.2 < 60 ? Color.red : Color.primary)
+                        ForEach(stats, id: \.subject) { s in
+                            Text("\(s.subject): \(s.correct * 100 / s.total)% correct (\(s.correct) of \(s.total))").foregroundStyle(s.correct * 100 / s.total < 60 ? Color.red : Color.primary)
                         }
-                        let weakPool = qs.filter { q in stats.contains { $0.0 == q.subject && $0.1 * 100 / $0.2 < 60 } }
+                        let weakPool = qs.filter { q in stats.contains { $0.subject == q.subject && $0.correct * 100 / $0.total < 60 } }
                         if !weakPool.isEmpty { Button("Practise my weak topics (\(weakPool.count))") { start(weakPool) } }
                     }
                     SectionLabel("Question bank")
