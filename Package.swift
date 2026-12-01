@@ -5,6 +5,6 @@ let package = Package(
     name: "Folio",
     platforms: [.macOS(.v14)],
     targets: [
-        .executableTarget(name: "Folio", path: "Sources/Folio")
+        .executableTarget(name: "Folio", path: "Sources/Folio", resources: [.process("Resources")])
     ]
 )

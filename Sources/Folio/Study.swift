@@ -7,11 +7,10 @@ struct Tile: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(label).font(.caption).foregroundStyle(.secondary)
-            Text(value).font(.system(size: 20, weight: .semibold, design: .serif)).foregroundStyle(Color.gold)
+            Text(value).font(.system(size: 22, weight: .semibold, design: .serif)).foregroundStyle(Color.gold)
         }
-        .padding(12).frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.panel, in: RoundedRectangle(cornerRadius: 12))
-        .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.white.opacity(0.08)))
+        .padding(14).frame(maxWidth: .infinity, alignment: .leading)
+        .glassCard(14)
     }
 }
 
@@ -41,7 +40,7 @@ struct ImportSheet: View {
                 Text(result).foregroundStyle(Color.gold)
                 Spacer()
                 Button("Close") { dismiss() }
-                Button("Import") { result = "\(onImport(first, text)) imported" }.buttonStyle(.borderedProminent)
+                Button("Import") { result = "\(onImport(first, text)) imported" }.buttonStyle(.folioProminent)
             }
         }.padding(20).frame(width: 560, height: 440)
     }
@@ -127,7 +126,7 @@ struct CardSheet: View {
                     if let i = store.data.cards.firstIndex(where: { $0.id == card.id }) { store.data.cards[i].deck = card.deck; store.data.cards[i].front = card.front; store.data.cards[i].back = card.back }
                     else { store.addCard(card.deck, card.front, card.back) }
                     dismiss()
-                }.buttonStyle(.borderedProminent)
+                }.buttonStyle(.folioProminent)
             }
         }.padding(20).frame(width: 440)
     }
@@ -163,16 +162,18 @@ struct FlashcardsView: View {
                     VStack(alignment: .leading, spacing: 14) {
                         Text("\(queue.count) due · \(c.deck)").foregroundStyle(Color.gold)
                         Text(c.front).font(.system(size: 24, design: .serif))
-                        if !reveal { Button("Show answer") { reveal = true }.keyboardShortcut(.space, modifiers: []).buttonStyle(.borderedProminent) }
+                        if !reveal { Button("Show answer") { reveal = true }.keyboardShortcut(.space, modifiers: []).buttonStyle(.folioProminent) }
                         else {
                             Text(c.back).font(.system(size: 22, design: .serif))
-                            HStack {
+                            HStack(spacing: 10) {
                                 ForEach(Array(["Again", "Hard", "Good", "Easy"].enumerated()), id: \.offset) { i, t in
-                                    Button(t) { store.rate(c.id, i); reveal = false }.keyboardShortcut(KeyEquivalent(Character("\(i + 1)")), modifiers: [])
+                                    Button { store.rate(c.id, i); reveal = false } label: { Text(t).frame(maxWidth: .infinity) }
+                                        .buttonStyle(FolioButtonStyle(prominent: true, tint: ratingTints[i]))
+                                        .keyboardShortcut(KeyEquivalent(Character("\(i + 1)")), modifiers: [])
                                 }
-                            }.buttonStyle(.bordered)
+                            }
                         }
-                    }.padding(18).frame(maxWidth: .infinity, alignment: .leading).background(Color.panel, in: RoundedRectangle(cornerRadius: 14))
+                    }.padding(18).frame(maxWidth: .infinity, alignment: .leading).glassCard(14)
                 } else {
                     VStack(alignment: .leading, spacing: 8) {
                         Text(cramStart > 0 ? "Cram session finished 🎉" : "Nothing due right now 🎉")
@@ -247,7 +248,7 @@ struct QuestionSheet: View {
                     q.options = opts; q.correct = min(q.correct, opts.count - 1)
                     if let i = store.data.questions.firstIndex(where: { $0.id == q.id }) { store.data.questions[i] = q } else { store.data.questions.append(q) }
                     dismiss()
-                }.buttonStyle(.borderedProminent)
+                }.buttonStyle(.folioProminent)
             }
         }.padding(20).frame(width: 480).onAppear { optionsText = q.options.joined(separator: "\n") }
     }
@@ -273,23 +274,6 @@ struct PracticeView: View {
     }
     private func start(_ list: [Question]) { queue = list.shuffled(); idx = 0; picked = nil; score = 0; weak = [:]; running = true }
 
-    private var questionStats: [(subject: String, correct: Int, total: Int)] {
-        let grouped = Dictionary(grouping: store.data.questions, by: { $0.subject })
-        let values: [(subject: String, correct: Int, total: Int)] = grouped.map { entry in
-            let correct = entry.value.reduce(0) { $0 + $1.right }
-            let total = entry.value.reduce(0) { $0 + $1.right + $1.wrong }
-            return (subject: entry.key, correct: correct, total: total)
-        }
-        return values.filter { $0.total > 0 }.sorted { lhs, rhs in
-            Double(lhs.correct) / Double(lhs.total) < Double(rhs.correct) / Double(rhs.total)
-        }
-    }
-
-    private var weakTopicQuestions: [Question] {
-        let weakSubjects = Set(questionStats.filter { Double($0.correct) / Double($0.total) < 0.6 }.map { $0.subject })
-        return store.data.questions.filter { weakSubjects.contains($0.subject) }
-    }
-
     var body: some View {
         let qs = store.data.questions
         let subjects = Array(Set(qs.map { $0.subject })).sorted()
@@ -299,20 +283,19 @@ struct PracticeView: View {
                 if !running {
                     HStack {
                         Picker("Subject", selection: $subject) { Text("All subjects").tag("All"); ForEach(subjects, id: \.self) { Text($0).tag($0) } }.frame(width: 240)
-                        Button(subject == "All" ? "Start mixed practice (\(pool.count))" : "Practise \(subject) (\(pool.count))") { start(pool) }.disabled(pool.isEmpty).buttonStyle(.borderedProminent)
+                        Button(subject == "All" ? "Start mixed practice (\(pool.count))" : "Practise \(subject) (\(pool.count))") { start(pool) }.disabled(pool.isEmpty).buttonStyle(.folioProminent)
                         Button("New question") { editing = Question(subject: subject == "All" ? "General" : subject, text: "", options: [], correct: 0) }
                         Button("Import…") { importing = true }
                     }
-                    if !questionStats.isEmpty {
+                    let stats = Dictionary(grouping: qs, by: { $0.subject }).map { ($0.key, $0.value.reduce(0) { $0 + $1.right }, $0.value.reduce(0) { $0 + $1.right + $1.wrong }) }
+                        .filter { $0.2 > 0 }.sorted { Double($0.1) / Double($0.2) < Double($1.1) / Double($1.2) }
+                    if !stats.isEmpty {
                         SectionLabel("Difficult topics")
-                        ForEach(Array(questionStats.enumerated()), id: \.offset) { _, stat in
-                            let percentage = stat.correct * 100 / stat.total
-                            Text("\(stat.subject): \(percentage)% correct (\(stat.correct) of \(stat.total))")
-                                .foregroundStyle(percentage < 60 ? Color.red : Color.primary)
+                        ForEach(stats, id: \.0) { s in
+                            Text("\(s.0): \(s.1 * 100 / s.2)% correct (\(s.1) of \(s.2))").foregroundStyle(s.1 * 100 / s.2 < 60 ? Color.red : Color.primary)
                         }
-                        if !weakTopicQuestions.isEmpty {
-                            Button("Practise my weak topics (\(weakTopicQuestions.count))") { start(weakTopicQuestions) }
-                        }
+                        let weakPool = qs.filter { q in stats.contains { $0.0 == q.subject && $0.1 * 100 / $0.2 < 60 } }
+                        if !weakPool.isEmpty { Button("Practise my weak topics (\(weakPool.count))") { start(weakPool) } }
                     }
                     SectionLabel("Question bank")
                     ForEach(qs) { q in
@@ -333,12 +316,12 @@ struct PracticeView: View {
                                 if i == q.correct { score += 1 } else { weak[q.subject, default: 0] += 1 }
                             }
                         } label: { Text(o).frame(maxWidth: .infinity, alignment: .leading).padding(8) }
-                        .buttonStyle(.bordered)
+                        .buttonStyle(.folio)
                         .tint(answerTint(i, q))
                     }
                     if picked != nil {
                         if !q.explanation.isEmpty { Text("Explanation: \(q.explanation)") }
-                        Button("Next") { idx += 1; picked = nil }.keyboardShortcut(.return, modifiers: []).buttonStyle(.borderedProminent)
+                        Button("Next") { idx += 1; picked = nil }.keyboardShortcut(.return, modifiers: []).buttonStyle(.folioProminent)
                     }
                     Button("End early") { idx = queue.count }
                 } else {
@@ -379,7 +362,7 @@ struct ExamSheet: View {
                     exam.date = epochDay(date)
                     if let i = store.data.exams.firstIndex(where: { $0.id == exam.id }) { store.data.exams[i] = exam } else { store.data.exams.append(exam) }
                     dismiss()
-                }.buttonStyle(.borderedProminent)
+                }.buttonStyle(.folioProminent)
             }
         }.padding(20).frame(width: 420).onAppear { date = exam.date > 0 ? dateFromEpochDay(exam.date) : Date().addingTimeInterval(30 * 86400) }
     }
@@ -416,8 +399,8 @@ struct ExamsView: View {
                             Button("Edit") { editing = e }
                             Button("Add syllabus task") { taskFor = e.id; taskText = "" }
                             Button("Delete", role: .destructive) { store.data.exams.removeAll { $0.id == e.id } }
-                        }.buttonStyle(.bordered)
-                    }.padding(14).background(Color.panel, in: RoundedRectangle(cornerRadius: 12))
+                        }.buttonStyle(.folio)
+                    }.padding(14).glassCard(12)
                 }
             }.padding(24)
         }
@@ -447,7 +430,7 @@ struct FocusView: View {
                 }.pickerStyle(.segmented).frame(width: 380).disabled(store.timerRunning)
                 Text(String(format: "%02d:%02d", store.timerLeft / 60, store.timerLeft % 60)).font(.system(size: 84, weight: .light, design: .rounded)).foregroundStyle(Color.gold)
                 HStack {
-                    Button(store.timerRunning ? "Pause" : (store.timerLeft < store.timerMinutes * 60 ? "Resume" : "Start")) { store.timerToggle() }.buttonStyle(.borderedProminent)
+                    Button(store.timerRunning ? "Pause" : (store.timerLeft < store.timerMinutes * 60 ? "Resume" : "Start")) { store.timerToggle() }.buttonStyle(.folioProminent)
                     Button("Reset") { store.timerReset() }
                 }
                 Text("The timer keeps running while you switch screens. A sound plays and the session is logged when it ends.").font(.caption).foregroundStyle(.secondary)
@@ -482,7 +465,7 @@ struct PlannerView: View {
                 }
             }.toggleStyle(.checkbox)
             Spacer()
-            Button { store.data.todos.removeAll { $0.id == t.id } } label: { Image(systemName: "xmark") }.buttonStyle(.borderless)
+            IconBtn(systemName: "xmark", help: "Delete task", size: 30) { store.data.todos.removeAll { $0.id == t.id } }
         }
     }
 
@@ -520,7 +503,7 @@ struct PlannerView: View {
                     Button("Add") {
                         if !text.isEmpty { store.data.todos.append(Todo(text: text, due: hasDue ? epochDay(due) : 0, subject: subject)) }
                         adding = false
-                    }.buttonStyle(.borderedProminent)
+                    }.buttonStyle(.folioProminent)
                 }
             }.padding(20).frame(width: 380)
         }

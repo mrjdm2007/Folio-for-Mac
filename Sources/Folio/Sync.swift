@@ -87,10 +87,15 @@ final class SyncEngine: ObservableObject {
         if let d = try? JSONSerialization.data(withJSONObject: o) { try? d.write(to: stateURL, options: .atomic) }
     }
 
+    /// Scroll position and revision history stay on each device, so they never trigger a send.
+    private func syncForm(_ n: Node) -> Node { var y = n; y.history = []; y.readPos = 0; return y }
+    private var keepDirty: Set<String> = []
+    private var applying = false
+
     /// Every syncable item in the notebook, as key to JSON text.
     private func entities(_ d: Notebook) -> [String: String] {
         var m: [String: String] = [:]
-        for x in d.nodes { m["node|\(x.id)"] = js(x) }
+        for x in d.nodes { m["node|\(x.id)"] = js(syncForm(x)) }
         for x in d.cards { m["card|\(x.id)"] = js(x) }
         for x in d.questions { m["question|\(x.id)"] = js(x) }
         for x in d.exams { m["exam|\(x.id)"] = js(x) }
@@ -182,9 +187,10 @@ final class SyncEngine: ObservableObject {
         Task { while true { try? await Task.sleep(nanoseconds: 30_000_000_000); if configured && !paused { await syncNow() } } }
     }
     func changed() {
-        guard configured, !paused else { return }
+        guard configured, !paused, !applying else { return }
         debounce?.cancel()
-        debounce = Task { try? await Task.sleep(nanoseconds: 4_000_000_000); if !Task.isCancelled { await syncNow() } }
+        // the sync runs in its own task, so a new edit can never cancel a sync that is already in progress
+        debounce = Task { try? await Task.sleep(nanoseconds: 4_000_000_000); if !Task.isCancelled { Task { await syncNow() } } }
     }
     func syncNow(seed: Bool = false) async {
         guard configured, !running else { return }
@@ -215,19 +221,22 @@ final class SyncEngine: ObservableObject {
         let dec = JSONDecoder()
         switch kind {
         case "node":
-            guard let inc = try? dec.decode(Node.self, from: raw) else { return }
-            if let i = d.nodes.firstIndex(where: { $0.id == inc.id }) {
-                let local = d.nodes[i]; let mine = js(local)
-                if mine == js(inc) { return }
+            guard let inc0 = try? dec.decode(Node.self, from: raw) else { return }
+            if let i = d.nodes.firstIndex(where: { $0.id == inc0.id }) {
+                let local = d.nodes[i]
+                var inc = inc0; inc.history = local.history; inc.readPos = local.readPos      // keep my own history and position
+                let mine = js(syncForm(local))
+                if mine == js(syncForm(inc)) { return }
                 if hashes["node|\(inc.id)"] == sha(mine) {                           // I have no unsent edits: take theirs unless it is older
                     if inc.updated >= local.updated { d.nodes[i] = inc }
                 } else if local.updated >= inc.updated {                             // both sides edited it: the newer stays, the older is kept as a copy
-                    var c = inc; c.id = uid(); c.title += " (conflict copy)"; d.nodes.append(c)
+                    keepDirty.insert("node|\(inc.id)")                                // my version has still not been sent
+                    var c = inc0; c.id = uid(); c.title += " (conflict copy)"; d.nodes.append(c)
                 } else {
                     var c = local; c.id = uid(); c.title += " (conflict copy)"
                     d.nodes[i] = inc; d.nodes.append(c)
                 }
-            } else { d.nodes.append(inc) }
+            } else { d.nodes.append(inc0) }
         case "card": if let x = try? dec.decode(Flash.self, from: raw) { upsert(&d.cards, x) }
         case "question": if let x = try? dec.decode(Question.self, from: raw) { upsert(&d.questions, x) }
         case "exam": if let x = try? dec.decode(Exam.self, from: raw) { upsert(&d.exams, x) }
@@ -275,17 +284,28 @@ final class SyncEngine: ObservableObject {
                 if (200..<300).contains(c) || c == 404 { _ = try? await call("DELETE", "/storage/v1/object/buffer/" + path) }
                 else { throw SyncError.msg("Could not download a file (HTTP \(c))") }
             }
+            var newest: [String: [String: Any]] = [:]          // only the newest change per item matters
+            var order: [String] = []
+            for e in evs {
+                guard let seq = e["seq"] as? Int, !processed.contains(seq), let kind = e["kind"] as? String, kind != "file", let id = e["entity_id"] as? String else { continue }
+                let key = "\(kind)|\(id)"
+                if newest[key] == nil { order.append(key) }
+                newest[key] = e
+            }
             var touched: [String] = []
+            applying = true
             store.mutate { d in
-                for e in evs {
-                    guard let seq = e["seq"] as? Int, !processed.contains(seq), let kind = e["kind"] as? String, kind != "file", let id = e["entity_id"] as? String else { continue }
+                for key in order {
+                    guard let e = newest[key], let kind = e["kind"] as? String, let id = e["entity_id"] as? String else { continue }
                     if (e["op"] as? String) == "del" { applyDelete(&d, kind, id) }
                     else if let p = e["payload"] as? [String: Any] { applyPut(&d, kind, id, p) }
-                    touched.append("\(kind)|\(id)")
+                    touched.append(key)
                 }
                 let ents = entities(d)
-                for k in touched { if let v = ents[k] { hashes[k] = sha(v) } else { hashes.removeValue(forKey: k) } }
+                for k in touched where !keepDirty.contains(k) { if let v = ents[k] { hashes[k] = sha(v) } else { hashes.removeValue(forKey: k) } }
+                keepDirty.removeAll()
             }
+            applying = false
             let seqs = evs.compactMap { $0["seq"] as? Int }
             processed.formUnion(seqs); saveState()
             store.flush()                                   // safely on disk before anything is removed from the server
@@ -319,11 +339,7 @@ final class SyncEngine: ObservableObject {
             return 0
         }
         allowMassDelete = false
-        let changedNodeKeys = Set(changed.keys.filter { $0.hasPrefix("node|") })
-        let changedNodes = snap.nodes.filter { changedNodeKeys.contains("node|\($0.id)") }
-        let changedBlocks = changedNodes.flatMap { $0.blocks }
-        let attachmentNames = changedBlocks.filter { $0.type == "image" || $0.type == "file" }.map { $0.text }
-        let names = Set(attachmentNames)
+        let names = Set(snap.nodes.filter { changed["node|\($0.id)"] != nil }.flatMap { $0.blocks }.filter { $0.type == "image" || $0.type == "file" }.map { $0.text })
         var events: [[String: Any]] = []
         for name in names {
             if !seed && filesSent.contains(name) { continue }
@@ -383,7 +399,7 @@ struct SyncPanel: View {
                     Text(sync.status).foregroundStyle(Color.gold)
                     if let t = sync.lastSync { Text("Last sync: \(t.formatted(date: .abbreviated, time: .standard))").font(.caption).foregroundStyle(.secondary) }
                     if sync.busy { ProgressView().controlSize(.small) }
-                }.padding(12).frame(maxWidth: .infinity, alignment: .leading).background(Color.panel, in: RoundedRectangle(cornerRadius: 12))
+                }.padding(12).frame(maxWidth: .infinity, alignment: .leading).glassCard(12)
                 if !sync.configured {
                     TextField("Supabase project URL", text: $url).textFieldStyle(.roundedBorder)
                     TextField("Supabase anon (public) key", text: $anon).textFieldStyle(.roundedBorder)
@@ -391,7 +407,7 @@ struct SyncPanel: View {
                     SecureField("Password", text: $password).textFieldStyle(.roundedBorder)
                     Button("Sign in") {
                         Task { msg = "Signing in…"; msg = await sync.signIn(url: url, anon: anon, email: email, password: password) ?? "Signed in. Sync starts automatically."; password = "" }
-                    }.buttonStyle(.borderedProminent)
+                    }.buttonStyle(.folioProminent)
                 } else {
                     Text("Signed in as \(sync.email)")
                     HStack {
@@ -400,7 +416,7 @@ struct SyncPanel: View {
                         Button("Clear server buffer") { Task { msg = await sync.clearBuffer() } }
                         Button("Sign out") { sync.signOut() }
                     }
-                    if sync.paused { Button("Resume sync") { sync.resumeAfterPause() }.buttonStyle(.borderedProminent) }
+                    if sync.paused { Button("Resume sync") { sync.resumeAfterPause() }.buttonStyle(.folioProminent) }
                     Text("Setting up a second device? Sign in there, then use “Send everything to my other device” here once. Your Mac and phone are the only permanent copies, so keep making backups.")
                         .font(.caption).foregroundStyle(.secondary)
                 }

@@ -158,14 +158,14 @@ struct PDFScreen: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 10) {
-                Button { c.go(c.page - 1) } label: { Image(systemName: "chevron.left") }
+            ScrollView(.horizontal, showsIndicators: false) { HStack(spacing: 10) {
+                IconBtn(systemName: "chevron.left", help: "Previous page") { c.go(c.page - 1) }
                 TextField("Page", value: Binding(get: { c.page + 1 }, set: { c.go($0 - 1) }), format: .number).frame(width: 50).textFieldStyle(.roundedBorder)
                 Text("of \(c.pageCount)").foregroundStyle(.secondary)
-                Button { c.go(c.page + 1) } label: { Image(systemName: "chevron.right") }
+                IconBtn(systemName: "chevron.right", help: "Next page") { c.go(c.page + 1) }
                 Divider().frame(height: 18)
-                Button { c.view?.zoomOut(nil) } label: { Image(systemName: "minus.magnifyingglass") }
-                Button { c.view?.zoomIn(nil) } label: { Image(systemName: "plus.magnifyingglass") }
+                IconBtn(systemName: "minus.magnifyingglass", help: "Zoom out") { c.view?.zoomOut(nil) }
+                IconBtn(systemName: "plus.magnifyingglass", help: "Zoom in") { c.view?.zoomIn(nil) }
                 Divider().frame(height: 18)
                 Button { c.highlightSelection(store: store, stored: stored) } label: { Label("Highlight", systemImage: "highlighter") }
                 Button { noteText = ""; addingNote = true } label: { Label("Note", systemImage: "note.text") }
@@ -175,8 +175,8 @@ struct PDFScreen: View {
                 Spacer()
                 Text(c.status).font(.caption).foregroundStyle(Color.gold)
                 Button { c.runOCR(store: store, stored: stored) } label: { Label(store.data.texts[stored] == nil ? "Extract text (OCR)" : "Re-extract text", systemImage: "text.viewfinder") }
-            }
-            .buttonStyle(.bordered).padding(8)
+            } }
+            .padding(10)
             PDFKitView(url: url, controller: c)
         }
         .onAppear { c.applyAnnotations(store.data.annotations.filter { $0.file == stored }) }

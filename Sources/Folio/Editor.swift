@@ -58,32 +58,67 @@ struct HistorySheet: View {
     }
 }
 
+/// Shared by the editor and the Blocks menu: which paragraphs are selected and which one was last being typed in.
+@MainActor
+final class EditorState: ObservableObject {
+    @Published var nodeID: String?
+    @Published var selected: [String] = []
+    @Published var lastFocused: String?
+}
+
+private struct BlockFramesKey: PreferenceKey {
+    static var defaultValue: [String: CGRect] = [:]
+    static func reduce(value: inout [String: CGRect], nextValue: () -> [String: CGRect]) { value.merge(nextValue()) { $1 } }
+}
+
 struct EditorView: View {
     @EnvironmentObject var store: Store
+    @EnvironmentObject var editor: EditorState
     let id: String
     @Binding var sel: Dest?
     @State private var tagText = ""
     @State private var importing = false
     @State private var importKind = "file"
+    @State private var frames: [String: CGRect] = [:]
+    @State private var dragAnchor: String?
+    @State private var dragBase: Set<String> = []
+    @FocusState private var focus: String?
 
     var body: some View {
         if let n = store.node(id) {
+            let ids = n.blocks.map { $0.id }
             ScrollView {
-                VStack(alignment: .leading, spacing: 4) {
+                VStack(alignment: .leading, spacing: 2) {
                     Text(store.path(id).components(separatedBy: " › ").dropLast().joined(separator: " › ")).font(.caption).foregroundStyle(Color.gold)
                     TextField("Untitled", text: Binding(get: { n.title }, set: { v in store.edit(id) { $0.title = v } }))
                         .textFieldStyle(.plain).font(.system(size: 34, weight: .bold, design: .serif))
+                        .onSubmit { if let first = ids.first { focus = first } }
                     TextField("Add tags, separated by commas", text: Binding(
                         get: { tagText.isEmpty && !n.tags.isEmpty ? n.tags.joined(separator: ", ") : tagText },
                         set: { v in tagText = v; store.edit(id) { $0.tags = v.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty } } }
-                    )).textFieldStyle(.plain).foregroundStyle(Color.gold).font(.callout).padding(.bottom, 8)
-                    ForEach(n.blocks) { b in BlockRow(nodeID: id, blockID: b.id, sel: $sel) }
+                    )).textFieldStyle(.plain).foregroundStyle(Color.gold).font(.callout).padding(.bottom, 10)
+                    VStack(alignment: .leading, spacing: 2) {
+                        ForEach(n.blocks) { b in
+                            BlockRow(nodeID: id, blockID: b.id, sel: $sel, focus: $focus,
+                                     isSelected: editor.selected.contains(b.id), anySelected: !editor.selected.isEmpty)
+                        }
+                    }
+                    .coordinateSpace(name: "blocks")
+                    .onPreferenceChange(BlockFramesKey.self) { frames = $0 }
+                    .overlay(alignment: .leading) {      // drag down this strip to select several paragraphs
+                        Color.clear.frame(width: 36).contentShape(Rectangle())
+                            .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .named("blocks"))
+                                .onChanged { dragChanged($0, ids) }.onEnded { dragEnded($0, ids) })
+                            .help("Drag here to select several paragraphs. Shift or ⌘ adds to the selection.")
+                    }
                     addBar
                 }
                 .padding(.horizontal, 28).padding(.vertical, 20)
-                .frame(maxWidth: 840, alignment: .leading)
+                .frame(maxWidth: 860, alignment: .leading)
                 .frame(maxWidth: .infinity)
             }
+            .onExitCommand { editor.selected = [] }
+            .safeAreaInset(edge: .bottom) { if !editor.selected.isEmpty { BulkBar(nodeID: id) } }
             .onDrop(of: [.fileURL], isTargeted: nil) { providers in
                 for p in providers { _ = p.loadObject(ofClass: URL.self) { url, _ in
                     if let url { DispatchQueue.main.async { store.attachBlock(to: id, url: url) } }
@@ -93,20 +128,92 @@ struct EditorView: View {
             .fileImporter(isPresented: $importing, allowedContentTypes: importKind == "image" ? [.image] : [.item]) { result in
                 if case .success(let url) = result { store.attachBlock(to: id, url: url) }
             }
-            .onChange(of: id) { _, _ in tagText = "" }
+            .onAppear { editor.nodeID = id; editor.selected = [] }
+            .onChange(of: id) { _, new in tagText = ""; editor.nodeID = new; editor.selected = [] }
+            .onChange(of: focus) { _, f in
+                if let f { editor.lastFocused = f; if !editor.selected.isEmpty { editor.selected = [] } }
+            }
         }
+    }
+
+    // MARK: selecting several paragraphs by dragging in the left margin
+    private func idAt(_ y: CGFloat, _ ids: [String]) -> String? {
+        var best: (String, CGFloat)?
+        for bid in ids {
+            guard let f = frames[bid] else { continue }
+            if y >= f.minY && y <= f.maxY { return bid }
+            let d = min(abs(y - f.minY), abs(y - f.maxY))
+            if best == nil || d < best!.1 { best = (bid, d) }
+        }
+        return best?.0
+    }
+    private func dragChanged(_ g: DragGesture.Value, _ ids: [String]) {
+        if dragAnchor == nil {
+            guard let a = idAt(g.startLocation.y, ids) else { return }
+            let mods = NSEvent.modifierFlags
+            if mods.contains(.shift), let last = editor.selected.last { dragAnchor = last; dragBase = [] }
+            else { dragAnchor = a; dragBase = mods.contains(.command) ? Set(editor.selected) : [] }
+            focus = nil
+        }
+        guard let a = dragAnchor, let c = idAt(g.location.y, ids), let ai = ids.firstIndex(of: a), let ci = ids.firstIndex(of: c) else { return }
+        let all = dragBase.union(Set(ids[min(ai, ci)...max(ai, ci)]))
+        editor.selected = ids.filter { all.contains($0) }
+    }
+    private func dragEnded(_ g: DragGesture.Value, _ ids: [String]) {
+        if abs(g.translation.height) < 3, NSEvent.modifierFlags.contains(.command), let a = idAt(g.startLocation.y, ids), dragBase.contains(a) {
+            editor.selected.removeAll { $0 == a }          // ⌘-click on a selected paragraph turns it off again
+        }
+        dragAnchor = nil; dragBase = []
     }
 
     private var addBar: some View {
         HStack(spacing: 10) {
             Menu {
                 ForEach(BLOCK_TYPES, id: \.0) { t in Button(t.1) { store.addBlock(id, Block(type: t.0)) } }
-            } label: { Label("Add block", systemImage: "plus") }
+            } label: {
+                Label("Add block", systemImage: "plus").font(.system(size: 14, weight: .medium)).padding(.horizontal, 16).padding(.vertical, 9)
+                    .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+            }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
             Button { importKind = "image"; importing = true } label: { Label("Image", systemImage: "photo") }
             Button { importKind = "file"; importing = true } label: { Label("File / PDF", systemImage: "paperclip") }
             Button { store.pasteClipboard(into: id) } label: { Label("Paste", systemImage: "doc.on.clipboard") }
             Spacer()
-        }.padding(.top, 12).buttonStyle(.bordered)
+        }.padding(.top, 12).buttonStyle(.folio)
+    }
+}
+
+/// The bar that appears when paragraphs are selected: change all of them at once.
+struct BulkBar: View {
+    @EnvironmentObject var store: Store
+    @EnvironmentObject var editor: EditorState
+    let nodeID: String
+
+    private func quick(_ title: String, _ type: String) -> some View {
+        Button(title) { store.setType(nodeID, editor.selected, type) }.buttonStyle(.folio)
+    }
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                Text("\(editor.selected.count) selected").font(.system(size: 14, weight: .semibold)).foregroundStyle(Color.gold).padding(.trailing, 4)
+                quick("Title", "h1"); quick("Heading", "h2"); quick("Text", "text"); quick("Bullets", "bullet"); quick("Numbers", "number"); quick("Checklist", "check"); quick("Quote", "quote")
+                Menu {
+                    ForEach(BLOCK_TYPES, id: \.0) { t in Button(t.1) { store.setType(nodeID, editor.selected, t.0) } }
+                } label: {
+                    Label("More", systemImage: "ellipsis").font(.system(size: 14, weight: .medium)).padding(.horizontal, 16).padding(.vertical, 9)
+                        .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                IconBtn(systemName: "decrease.indent", help: "Outdent") { store.shiftIndent(nodeID, editor.selected, -1) }
+                IconBtn(systemName: "increase.indent", help: "Indent") { store.shiftIndent(nodeID, editor.selected, 1) }
+                IconBtn(systemName: "plus.square.on.square", help: "Duplicate") { store.duplicateBlocks(nodeID, editor.selected) }
+                IconBtn(systemName: "trash", help: "Delete", tint: Color.red) { store.removeBlocks(nodeID, editor.selected); editor.selected = [] }
+                Button("Done") { editor.selected = [] }.buttonStyle(.folioProminent)
+            }.padding(10)
+        }
+        .frame(maxWidth: 820)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(Color.white.opacity(0.12)))
+        .shadow(color: Color.black.opacity(0.3), radius: 10, y: 4)
+        .padding(.bottom, 14).padding(.horizontal, 20)
     }
 }
 
@@ -115,40 +222,141 @@ struct BlockRow: View {
     let nodeID: String
     let blockID: String
     @Binding var sel: Dest?
+    var focus: FocusState<String?>.Binding
+    let isSelected: Bool
+    let anySelected: Bool
     @State private var hover = false
 
     private var block: Binding<Block> {
         Binding(get: { store.block(nodeID, blockID) ?? Block() }, set: { store.setBlock(nodeID, $0) })
     }
+    private static let multiline: Set<String> = ["code", "latex", "table"]
+    private static let lists: Set<String> = ["bullet", "number", "check"]
+    private static let simple: Set<String> = ["text", "h1", "h2", "bullet", "number", "check", "quote", "code"]
 
     var body: some View {
         let b = block.wrappedValue
-        let n = store.node(nodeID)
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(alignment: .top, spacing: 8) {
-                content(b, index: n?.blocks.firstIndex { $0.id == blockID } ?? 0, blocks: n?.blocks ?? [])
-                    .padding(.leading, CGFloat(b.indent) * 22)
-                if hover { controls(b).transition(.opacity) }
+        let blocks = store.node(nodeID)?.blocks ?? []
+        HStack(alignment: .top, spacing: 6) {
+            Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                .font(.system(size: 15)).foregroundStyle(isSelected ? Color.gold : Color.secondary.opacity(0.6))
+                .frame(width: 28, height: 28).opacity(hover || anySelected ? 1 : 0)
+            content(b, index: blocks.firstIndex { $0.id == blockID } ?? 0, blocks: blocks)
+                .padding(.leading, CGFloat(b.indent) * 22)
+        }
+        .padding(.vertical, 5).padding(.horizontal, 6)
+        .frame(minHeight: 44, alignment: .topLeading)
+        .background(isSelected ? Color.gold.opacity(0.16) : (hover ? Color.white.opacity(0.05) : Color.clear), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(isSelected ? Color.gold.opacity(0.5) : Color.clear))
+        .overlay(alignment: .topTrailing) {
+            if hover && !anySelected {
+                controls(b).padding(5).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .shadow(color: Color.black.opacity(0.25), radius: 6, y: 2).padding(6).transition(.opacity)
             }
         }
-        .padding(.vertical, 3).padding(.horizontal, 6)
-        .background(hover ? Color.white.opacity(0.04) : Color.clear, in: RoundedRectangle(cornerRadius: 8))
+        .background(GeometryReader { geo in Color.clear.preference(key: BlockFramesKey.self, value: [blockID: geo.frame(in: .named("blocks"))]) })
+        .animation(.easeOut(duration: 0.12), value: hover)
         .onHover { hover = $0 }
     }
 
+    // MARK: typing behaviour
+    private func focusSoon(_ id: String) { DispatchQueue.main.async { focus.wrappedValue = id } }
+
+    /// Enter starts the next paragraph. Lists carry on; an empty list item ends the list.
+    private func enter() {
+        var b = block.wrappedValue
+        if BlockRow.multiline.contains(b.type) { b.text += "\n"; store.setBlock(nodeID, b); return }
+        if b.text.isEmpty && (BlockRow.lists.contains(b.type) || b.type == "quote") {
+            b.type = "text"; b.indent = 0; store.setBlock(nodeID, b); focusSoon(blockID); return
+        }
+        var nb = Block(type: BlockRow.lists.contains(b.type) ? b.type : "text")
+        nb.indent = b.indent
+        store.addBlock(nodeID, nb, after: blockID); focusSoon(nb.id)
+    }
+    /// Backspace in an empty paragraph: first back to plain text, then remove it and go up one.
+    private func backspace() -> KeyPress.Result {
+        let b = block.wrappedValue
+        guard b.text.isEmpty else { return .ignored }
+        if b.type != "text" || b.indent > 0 { var x = b; x.type = "text"; x.indent = 0; store.setBlock(nodeID, x); focusSoon(blockID); return .handled }
+        guard let blocks = store.node(nodeID)?.blocks, let i = blocks.firstIndex(where: { $0.id == blockID }), i > 0 else { return .ignored }
+        let prev = blocks[i - 1].id
+        store.removeBlock(nodeID, blockID); focusSoon(prev)
+        return .handled
+    }
+    /// "# " becomes a title, "## " a heading, "- " a bullet, "1. " a numbered item, "[] " a checklist item, "> " a quote.
+    private func shortcut(_ v: String) -> (String, String)? {
+        if v.hasPrefix("## ") { return ("h2", String(v.dropFirst(3))) }
+        if v.hasPrefix("# ") { return ("h1", String(v.dropFirst(2))) }
+        if v.hasPrefix("- ") || v.hasPrefix("* ") { return ("bullet", String(v.dropFirst(2))) }
+        if v.hasPrefix("[] ") { return ("check", String(v.dropFirst(3))) }
+        if v.hasPrefix("[ ] ") { return ("check", String(v.dropFirst(4))) }
+        if v.hasPrefix("> ") { return ("quote", String(v.dropFirst(2))) }
+        if let r = v.range(of: "^[0-9]+[.)] ", options: .regularExpression) { return ("number", String(v[r.upperBound...])) }
+        return nil
+    }
+    /// Pasted or typed line breaks become separate paragraphs, so a whole pasted page can be styled in one go.
+    private func textChanged(_ v: String) {
+        var b = block.wrappedValue
+        if !BlockRow.multiline.contains(b.type), v.contains("\n") {
+            let parts = v.components(separatedBy: "\n")
+            let nextType = BlockRow.lists.contains(b.type) ? b.type : "text"
+            b.text = parts[0]; store.setBlock(nodeID, b)
+            var after = blockID; var lastID = blockID
+            for p in parts.dropFirst() {
+                var nb = Block(type: nextType, text: p); nb.indent = b.indent
+                store.addBlock(nodeID, nb, after: after); after = nb.id; lastID = nb.id
+            }
+            focusSoon(lastID); return
+        }
+        if b.type == "text", let (type, rest) = shortcut(v) { b.type = type; b.text = rest; store.setBlock(nodeID, b); focusSoon(blockID); return }
+        b.text = v; store.setBlock(nodeID, b)
+    }
+    private var textBinding: Binding<String> { Binding(get: { block.wrappedValue.text }, set: { textChanged($0) }) }
+
+    // MARK: content
+    private func fontFor(_ type: String) -> Font {
+        switch type {
+        case "h1": return .system(size: 26, weight: .bold, design: .serif)
+        case "h2": return .system(size: 20, weight: .semibold, design: .serif)
+        case "quote": return .system(.body, design: .serif).italic()
+        case "code": return .system(.body, design: .monospaced)
+        default: return .body
+        }
+    }
+    private func promptFor(_ type: String) -> String {
+        switch type {
+        case "h1": return "Title"; case "h2": return "Heading"; case "check": return "To-do"; case "quote": return "Quote"; case "code": return "Code"
+        case "bullet", "number": return "List item"
+        default: return "Write, or type # for a title, - for a bullet…"
+        }
+    }
+
     @ViewBuilder private func content(_ b: Block, index: Int, blocks: [Block]) -> some View {
+        if BlockRow.simple.contains(b.type) {
+            HStack(alignment: .top, spacing: 8) {
+                switch b.type {
+                case "bullet": Text("•").foregroundStyle(Color.gold)
+                case "number": Text("\(numberOf(blocks, index)).").foregroundStyle(Color.gold)
+                case "check": Toggle("", isOn: block.checked).toggleStyle(.checkbox).labelsHidden()
+                case "quote": Rectangle().fill(Color.gold).frame(width: 3)
+                default: EmptyView()
+                }
+                TextField(promptFor(b.type), text: textBinding, axis: .vertical)
+                    .textFieldStyle(.plain).font(fontFor(b.type)).lineLimit(1...200)
+                    .strikethrough(b.type == "check" && b.checked)
+                    .focused(focus, equals: blockID)
+                    .onSubmit { enter() }
+                    .onKeyPress(.delete) { backspace() }
+            }
+            .padding(b.type == "code" ? 10 : 0)
+            .background(b.type == "code" ? Color.black.opacity(0.35) : Color.clear, in: RoundedRectangle(cornerRadius: 8))
+        } else {
+            other(b)
+        }
+    }
+
+    @ViewBuilder private func other(_ b: Block) -> some View {
         switch b.type {
-        case "h1": field("Title", block.text, font: .system(size: 26, weight: .bold, design: .serif))
-        case "h2": field("Heading", block.text, font: .system(size: 20, weight: .semibold, design: .serif))
-        case "bullet": HStack(alignment: .top) { Text("•").foregroundStyle(Color.gold); field("List item", block.text) }
-        case "number": HStack(alignment: .top) { Text("\(numberOf(blocks, index)).").foregroundStyle(Color.gold); field("List item", block.text) }
-        case "check":
-            HStack(alignment: .top) { Toggle("", isOn: block.checked).toggleStyle(.checkbox).labelsHidden(); field("To-do", block.text) }
-        case "quote":
-            HStack(alignment: .top) { Rectangle().fill(Color.gold).frame(width: 3); field("Quote", block.text, font: .system(.body, design: .serif).italic()) }
-        case "code":
-            field("Code", block.text, font: .system(.body, design: .monospaced))
-                .padding(10).background(Color.black.opacity(0.35), in: RoundedRectangle(cornerRadius: 8))
         case "latex":
             VStack(alignment: .leading) {
                 field("LaTeX, for example \\nabla \\times E = -\\partial B / \\partial t", block.text, font: .system(.body, design: .monospaced))
@@ -164,19 +372,19 @@ struct BlockRow: View {
                 Text("QUESTION").font(.caption2).foregroundStyle(Color.gold)
                 field("Question", block.text)
                 field("Options, one per line. Put * before the correct one", block.extra)
-                Button("Save to question bank") { if let q = quizToQuestion(b, subject: n(nodeID)) { store.data.questions.append(q) } }.buttonStyle(.bordered)
+                Button("Save to question bank") { if let q = quizToQuestion(b, subject: title()) { store.data.questions.append(q) } }.buttonStyle(.folio)
             }.padding(10).background(Color(red: 0.14, green: 0.16, blue: 0.19), in: RoundedRectangle(cornerRadius: 10))
         case "cloze":
             VStack(alignment: .leading) {
                 field("Text with {{hidden}} parts, for example A {{capacitor}} stores charge", block.text)
-                Button("Save as flashcards") { addClozeCards(store: store, deck: n(nodeID), text: b.text) }.buttonStyle(.bordered)
+                Button("Save as flashcards") { addClozeCards(store: store, deck: title(), text: b.text) }.buttonStyle(.folio)
             }
         case "flash":
             VStack(alignment: .leading, spacing: 6) {
                 Text("FLASHCARD").font(.caption2).foregroundStyle(Color.gold)
                 field("Front / question", block.text)
                 field("Back / answer", block.extra)
-                Button("Save to deck") { store.addCard(n(nodeID), b.text, b.extra) }.buttonStyle(.bordered)
+                Button("Save to deck") { store.addCard(title(), b.text, b.extra) }.buttonStyle(.folio)
             }.padding(10).background(Color(red: 0.17, green: 0.16, blue: 0.15), in: RoundedRectangle(cornerRadius: 10))
         case "image":
             VStack(alignment: .leading) {
@@ -190,24 +398,27 @@ struct BlockRow: View {
         }
     }
 
-    private func n(_ id: String) -> String { store.node(id)?.title ?? "General" }
+    private func title() -> String { store.node(nodeID)?.title ?? "General" }
 
     private func field(_ prompt: String, _ text: Binding<String>, font: Font = .body) -> some View {
-        TextField(prompt, text: text, axis: .vertical).textFieldStyle(.plain).font(font).lineLimit(1...200)
+        TextField(prompt, text: text, axis: .vertical).textFieldStyle(.plain).font(font).lineLimit(1...200).focused(focus, equals: blockID)
     }
 
     private func controls(_ b: Block) -> some View {
-        HStack(spacing: 2) {
+        HStack(spacing: 4) {
             Menu {
                 ForEach(BLOCK_TYPES, id: \.0) { t in Button(t.1) { var x = b; x.type = t.0; store.setBlock(nodeID, x) } }
-            } label: { Image(systemName: "textformat") }.menuStyle(.borderlessButton).frame(width: 28)
-            Button { store.moveBlock(nodeID, blockID, -1) } label: { Image(systemName: "arrow.up") }
-            Button { store.moveBlock(nodeID, blockID, 1) } label: { Image(systemName: "arrow.down") }
-            Button { var x = b; x.indent = max(0, x.indent - 1); store.setBlock(nodeID, x) } label: { Image(systemName: "decrease.indent") }
-            Button { var x = b; x.indent = min(4, x.indent + 1); store.setBlock(nodeID, x) } label: { Image(systemName: "increase.indent") }
-            Button { store.duplicateBlock(nodeID, blockID) } label: { Image(systemName: "plus.square.on.square") }
-            Button { store.removeBlock(nodeID, blockID) } label: { Image(systemName: "trash") }.foregroundStyle(.red)
-        }.buttonStyle(.borderless)
+            } label: {
+                Image(systemName: "textformat").font(.system(size: 15, weight: .medium)).frame(width: 34, height: 34)
+                    .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+            }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("Change block type")
+            IconBtn(systemName: "arrow.up", help: "Move up") { store.moveBlock(nodeID, blockID, -1) }
+            IconBtn(systemName: "arrow.down", help: "Move down") { store.moveBlock(nodeID, blockID, 1) }
+            IconBtn(systemName: "decrease.indent", help: "Outdent") { var x = b; x.indent = max(0, x.indent - 1); store.setBlock(nodeID, x) }
+            IconBtn(systemName: "increase.indent", help: "Indent") { var x = b; x.indent = min(4, x.indent + 1); store.setBlock(nodeID, x) }
+            IconBtn(systemName: "plus.square.on.square", help: "Duplicate") { store.duplicateBlock(nodeID, blockID) }
+            IconBtn(systemName: "trash", help: "Delete block", tint: Color.red) { store.removeBlock(nodeID, blockID) }
+        }
     }
 }
 

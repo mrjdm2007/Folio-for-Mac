@@ -6,7 +6,7 @@ struct ResultBox<Content: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) { content }
             .padding(12).frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color.panel, in: RoundedRectangle(cornerRadius: 12))
+            .glassCard(12)
     }
 }
 
@@ -86,15 +86,15 @@ struct CalculatorView: View {
             let v = try evalExpr(src.replacingOccurrences(of: "ans", with: "(\(ans))"))
             if v.isNaN || v.isInfinite { error = "Undefined result (division by zero?)"; return }
             ans = v; error = ""; history.insert((src, fmtNum(v)), at: 0); history = Array(history.prefix(30)); expr = ""
-        } catch { self.error = "Can't read that expression" }
+        } catch { error = "Can't read that expression" }
     }
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             TextField("Expression, for example sin(30*deg) + 2^8", text: $expr).textFieldStyle(.roundedBorder).onSubmit(run)
             HStack { ForEach(["sin(", "cos(", "tan(", "asin(", "acos(", "atan(", "sqrt(", "ln(", "log(", "exp(", "abs(", "^", "pi", "e", "deg", "ans", "(", ")"], id: \.self) { t in
                 Button(t) { expr += t }
-            } }.buttonStyle(.bordered)
-            HStack { Button("=") { run() }.buttonStyle(.borderedProminent); Button("Clear") { expr = ""; error = "" }; Button("Clear history") { history = [] } }
+            } }.buttonStyle(.folio)
+            HStack { Button("=") { run() }.buttonStyle(.folioProminent); Button("Clear") { expr = ""; error = "" }; Button("Clear history") { history = [] } }
             if !error.isEmpty { Text(error).foregroundStyle(.red) }
             Text("Angles are in radians. Multiply by deg to use degrees. ans is the last result.").font(.caption).foregroundStyle(.secondary)
             List(Array(history.enumerated()), id: \.offset) { _, h in
@@ -227,14 +227,14 @@ struct FormulasView: View {
                 if !src.isEmpty { MathBlock(latex: src) }
                 Button("Save to library") {
                     if !src.isEmpty { store.data.formulas.append(Formula(name: name.isEmpty ? "Formula" : name, latex: src)); name = ""; src = "" }
-                }.buttonStyle(.borderedProminent)
+                }.buttonStyle(.folioProminent)
                 SectionLabel("Library")
                 TextField("Search formulas", text: $query).textFieldStyle(.roundedBorder)
                 ForEach(store.data.formulas.filter { query.isEmpty || $0.name.localizedCaseInsensitiveContains(query) || $0.latex.localizedCaseInsensitiveContains(query) }) { f in
                     VStack(alignment: .leading) {
                         HStack { Text(f.name).fontWeight(.medium); Spacer(); Button("Delete", role: .destructive) { store.data.formulas.removeAll { $0.id == f.id } } }
                         MathBlock(latex: f.latex)
-                    }.padding(10).background(Color.panel, in: RoundedRectangle(cornerRadius: 10))
+                    }.padding(10).glassCard(10)
                 }
             }.padding(20)
         }.navigationTitle("Formulas")

@@ -25,6 +25,8 @@ struct ContentView: View {
             SidebarView(sel: $sel).navigationSplitViewColumnWidth(min: 220, ideal: 270, max: 400)
         } detail: {
             DetailView(sel: $sel, query: query)
+                .background(AmbientBackground())
+                .scrollContentBackground(.hidden)
         }
         .searchable(text: $query, placement: .toolbar, prompt: "Search notes")
         .onChange(of: query) { _, q in if !q.isEmpty { sel = .search } }
@@ -72,8 +74,9 @@ struct SidebarView: View {
                 Label("Trash", systemImage: "trash").tag(Dest.trash)
             }
         }
+        .environment(\.sidebarRowSize, .large)
         .toolbar {
-            ToolbarItem { Button { newTitle = ""; newCourse = true } label: { Label("New Course", systemImage: "plus") } }
+            ToolbarItem { Button { newTitle = ""; newCourse = true } label: { Label("New Course", systemImage: "plus") }.buttonStyle(.borderless) }
         }
         .alert("Rename", isPresented: Binding(get: { renameID != nil }, set: { if !$0 { renameID = nil } })) {
             TextField("Title", text: $renameText)
@@ -291,7 +294,7 @@ struct DocumentsView: View {
                 if p.runModal() == .OK, let u = p.url {
                     if let r = store.attach(u) { sel = .file(r.stored, r.name) } else { error = "Could not read that file" }
                 }
-            }.buttonStyle(.borderedProminent)
+            }.buttonStyle(.folioProminent)
             if !error.isEmpty { Text(error).foregroundStyle(.red) }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity).padding(30)

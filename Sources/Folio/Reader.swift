@@ -48,8 +48,8 @@ struct ReaderView: View {
             }
             .background(bg)
             .overlay(alignment: .topTrailing) {
-                Button { showSettings.toggle() } label: { Image(systemName: "textformat.size") }
-                    .padding(12).buttonStyle(.borderless)
+                IconBtn(systemName: "textformat.size", help: "Appearance", tint: fg) { showSettings.toggle() }
+                    .padding(12)
                     .popover(isPresented: $showSettings) {
                         VStack(alignment: .leading, spacing: 10) {
                             Text("Font size"); Slider(value: $size, in: 14...30)

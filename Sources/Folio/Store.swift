@@ -139,6 +139,28 @@ final class Store: ObservableObject {
         guard var b = block(nid, bid) else { return }
         b.id = uid(); addBlock(nid, b, after: bid)
     }
+    // group operations for several selected paragraphs
+    func setType(_ nid: String, _ ids: [String], _ type: String) {
+        guard !ids.isEmpty else { return }
+        edit(nid) { n in
+            for i in n.blocks.indices where ids.contains(n.blocks[i].id) {
+                n.blocks[i].type = type
+                if type == "text" || type == "h1" || type == "h2" { n.blocks[i].indent = 0 }
+            }
+        }
+    }
+    func shiftIndent(_ nid: String, _ ids: [String], _ delta: Int) {
+        edit(nid) { n in for i in n.blocks.indices where ids.contains(n.blocks[i].id) { n.blocks[i].indent = max(0, min(4, n.blocks[i].indent + delta)) } }
+    }
+    func removeBlocks(_ nid: String, _ ids: [String]) {
+        edit(nid) { n in n.blocks.removeAll { ids.contains($0.id) }; if n.blocks.isEmpty { n.blocks = [Block()] } }
+    }
+    func duplicateBlocks(_ nid: String, _ ids: [String]) {
+        edit(nid) { n in
+            let group = n.blocks.filter { ids.contains($0.id) }.map { b -> Block in var c = b; c.id = uid(); return c }
+            if let last = n.blocks.lastIndex(where: { ids.contains($0.id) }) { n.blocks.insert(contentsOf: group, at: last + 1) }
+        }
+    }
     func snapshot(_ nid: String) {
         edit(nid, touch: false) { n in n.history.append(Snap(time: nowMs(), title: n.title, blocks: n.blocks)); if n.history.count > 30 { n.history.removeFirst() } }
     }

@@ -317,7 +317,7 @@ struct AIView: View {
             }
             HStack(alignment: .bottom) {
                 TextField("Ask about your notes or any topic…", text: $input, axis: .vertical).textFieldStyle(.roundedBorder).lineLimit(1...5).onSubmit(send)
-                Button { send() } label: { Image(systemName: "paperplane.fill") }.buttonStyle(.borderedProminent).disabled(ai.busy)
+                Button { send() } label: { Image(systemName: "paperplane.fill") }.buttonStyle(.folioProminent).disabled(ai.busy)
             }.padding(12)
         }
         .navigationTitle("Folio AI")
@@ -346,9 +346,9 @@ struct AIView: View {
                         if !qs.isEmpty { Button("Save \(qs.count) questions") { store.data.questions.append(contentsOf: qs.filter { q in !store.data.questions.contains { $0.text == q.text } }) } }
                     }
                     Button("Save as note") { saveAnswer(m) }
-                }.buttonStyle(.bordered)
+                }.buttonStyle(.folio)
             }
-            .padding(12).background(Color.panel, in: RoundedRectangle(cornerRadius: 14))
+            .padding(12).glassCard(14)
         }
     }
 
@@ -377,11 +377,11 @@ struct AIView: View {
                 Button("Test") { Task { await ai.test() } }
                 if !ai.models.isEmpty { Menu("Choose model") { ForEach(ai.models.prefix(60), id: \.self) { m in Button(m) { ai.cfg.model = m } } } }
                 Toggle("Use the internet", isOn: $ai.cfg.web)
-                Button("Save") { ai.save(); showSetup = false }.buttonStyle(.borderedProminent)
+                Button("Save") { ai.save(); showSetup = false }.buttonStyle(.folioProminent)
             }
             if !ai.status.isEmpty { Text(ai.status).font(.caption).foregroundStyle(Color.gold) }
             Text("Your key is stored in the macOS Keychain and is not part of backups. Your question and the note excerpts it uses are sent to the provider you choose.").font(.caption).foregroundStyle(.secondary)
         }
-        .padding(12).background(Color.panel, in: RoundedRectangle(cornerRadius: 12)).padding(.horizontal, 12)
+        .padding(12).glassCard(12).padding(.horizontal, 12)
     }
 }
