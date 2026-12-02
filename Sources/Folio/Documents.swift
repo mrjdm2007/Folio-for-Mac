@@ -22,12 +22,14 @@ struct DocumentView: View {
 
 struct QuickLookView: NSViewRepresentable {
     let url: URL
-    func makeNSView(context: Context) -> QLPreviewView {
-        let v = QLPreviewView(frame: .zero, style: .normal)!
+    func makeNSView(context: Context) -> NSView {
+        guard let v = QLPreviewView(frame: .zero, style: .normal) else { return NSView(frame: .zero) }
         v.previewItem = url as NSURL
         return v
     }
-    func updateNSView(_ v: QLPreviewView, context: Context) { v.previewItem = url as NSURL }
+    func updateNSView(_ view: NSView, context: Context) {
+        (view as? QLPreviewView)?.previewItem = url as NSURL
+    }
 }
 
 @MainActor
