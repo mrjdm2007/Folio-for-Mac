@@ -34,7 +34,19 @@ jobs:
           APP="dist/Folio.app"
           mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
           cp ".build/release/Folio" "$APP/Contents/MacOS/Folio"
-          cat > "$APP/Contents/Info.plist" <<'PLIST'
+
+          # SwiftPM emits a separate resource bundle required by Bundle.module.
+          RESOURCE_BUNDLE="$(find .build -type d \( -name 'Folio_Folio.bundle' -o -name 'Folio_Folio.resources' \) -print -quit)"
+          if [[ -z "$RESOURCE_BUNDLE" ]]; then
+            echo "ERROR: SwiftPM resource bundle was not produced."
+            find .build -maxdepth 5 -iname '*resource*' -print
+            exit 1
+          fi
+          echo "Including SwiftPM resources from: $RESOURCE_BUNDLE"
+          cp -R "$RESOURCE_BUNDLE" "$APP/Contents/Resources/"
+          # SwiftPM Bundle.module lookup can also resolve from the app root.
+          cp -R "$RESOURCE_BUNDLE" "$APP/"
+          cat > "$APP/Contents/Info.plist" <<PLIST
           <?xml version="1.0" encoding="UTF-8"?>
           <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
           <plist version="1.0">
@@ -48,6 +60,7 @@ jobs:
             <key>CFBundleVersion</key><string>${GITHUB_RUN_NUMBER}</string>
             <key>LSMinimumSystemVersion</key><string>14.0</string>
             <key>NSPrincipalClass</key><string>NSApplication</string>
+            <key>LSApplicationCategoryType</key><string>public.app-category.productivity</string>
             <key>NSHighResolutionCapable</key><true/>
           </dict>
           </plist>
