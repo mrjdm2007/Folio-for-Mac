@@ -44,8 +44,6 @@ jobs:
           fi
           echo "Including SwiftPM resources from: $RESOURCE_BUNDLE"
           cp -R "$RESOURCE_BUNDLE" "$APP/Contents/Resources/"
-          # SwiftPM Bundle.module lookup can also resolve from the app root.
-          cp -R "$RESOURCE_BUNDLE" "$APP/"
           cat > "$APP/Contents/Info.plist" <<PLIST
           <?xml version="1.0" encoding="UTF-8"?>
           <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
