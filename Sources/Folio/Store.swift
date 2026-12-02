@@ -324,11 +324,28 @@ final class Store: ObservableObject {
     // MARK: study statistics
     private func day(of ms: Int) -> Date { Calendar.current.startOfDay(for: Date(timeIntervalSince1970: Double(ms) / 1000)) }
     func minutes(on date: Date) -> Int { let d = Calendar.current.startOfDay(for: date); return data.sessions.filter { day(of: $0.time) == d }.reduce(0) { $0 + $1.minutes } }
-    func weekMinutes() -> Int { (0..<7).reduce(0) { $0 + minutes(on: Calendar.current.date(byAdding: .day, value: -$1, to: Date())!) } }
+    func weekMinutes() -> Int {
+        let calendar = Calendar.current
+        let today = Date()
+        return (0..<7).reduce(0) { total, offset in
+            guard let date = calendar.date(byAdding: .day, value: -offset, to: today) else { return total }
+            return total + minutes(on: date)
+        }
+    }
     func streak() -> Int {
-        let days = Set(data.sessions.map { day(of: $0.time) }); var d = Calendar.current.startOfDay(for: Date())
-        if !days.contains(d) { d = Calendar.current.date(byAdding: .day, value: -1, to: d)! }
-        var c = 0; while days.contains(d) { c += 1; d = Calendar.current.date(byAdding: .day, value: -1, to: d)! }
-        return c
+        let calendar = Calendar.current
+        let days = Set(data.sessions.map { day(of: $0.time) })
+        var date = calendar.startOfDay(for: Date())
+        if !days.contains(date) {
+            guard let previous = calendar.date(byAdding: .day, value: -1, to: date) else { return 0 }
+            date = previous
+        }
+        var count = 0
+        while days.contains(date) {
+            count += 1
+            guard let previous = calendar.date(byAdding: .day, value: -1, to: date) else { break }
+            date = previous
+        }
+        return count
     }
 }
